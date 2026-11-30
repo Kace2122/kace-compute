@@ -79,7 +79,7 @@ contract LidoLendCoreTest is Test {
         signer = vm.addr(signerKey);
         LidoLend impl = new LidoLend();
         LidoProxy proxy = new LidoProxy(
-            address(impl), abi.encodeCall(ILidoLend.initialize, (address(this)))
+            address(impl), abi.encodeCall(LidoLend.initialize, (address(this)))
         );
         core = ILidoLend(address(proxy));
         // Pre-approve the core so this contract can repay flash loans.
@@ -123,7 +123,7 @@ contract LidoLendCoreTest is Test {
         Position memory p = core.position(m.id, who);
         if (p.borrowShares == 0) return true;
         Market memory mk = core.market(m.id);
-        uint256 debtAssets = p.borrowShares.toAssetsUp(mk.totalBorrowAssets, mk.totalBorrowShares);
+        uint256 debtAssets = uint256(p.borrowShares).toAssetsUp(mk.totalBorrowAssets, mk.totalBorrowShares);
         uint256 collValue = (uint256(p.collateral) * m.oracle.price()) / 1e36;
         return collValue * LLTV / 1e18 >= debtAssets;
     }
@@ -284,7 +284,7 @@ contract LidoLendCoreTest is Test {
         ReentrantControllerMock controller = ReentrantControllerMock(_controllerOf(m));
         controller.arm(
             abi.encodeCall(
-                ILidoLend.supply, (m.params, 1 ether, 0, supplier, "")
+                LidoLend.supply, (m.params, 1 ether, 0, supplier, "")
             )
         );
         _fund(address(m.loan), supplier, 1 ether);
