@@ -1,0 +1,132 @@
+# Lido Lend Pass 2 — fork tests via GitHub Actions (30 Nov 2026)
+#
+# Why Actions: the Codespace free quota is 100% used until 1 Dec 07:00 WIB,
+# and fork tests cannot run on the VM (anvil fork-init fails through the VM
+# egress proxy). GitHub Actions free minutes are a separate quota and the
+# runners have a clean network path to public BSC/ETH RPCs.
+#
+# Jobs:
+#   1. core  — fresh-deployment mechanism proofs, no RPC (LidoLendCore.t.sol).
+#   2. fork  — live-mainnet wiring/access-control tests (LidoLendFork.t.sol).
+#   3. step4 — RUNBOOK step 4: production-controller settle proof through the
+#              repo's own fork fixture (SettleHealthyBorrowerProof.t.sol).
+#              This is the H1/H3 decider: CONFIRMED vs NOT VULNERABLE.
+#
+# All tests are read-only fork tests: nothing touches mainnet, no secrets,
+# no spend. RPCs are public endpoints only.
+name: Lido Lend fork tests
+
+on:
+  workflow_dispatch:
+    inputs:
+      rpc_url:
+        description: "Mainnet archive RPC URL (first try)"
+        required: false
+        default: "https://ethereum.publicnode.com"
+
+jobs:
+  core:
+    name: Core mechanism tests (no RPC)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: bughunt/lido-lend/fork-tests
+    steps:
+      - uses: actions/checkout@v4
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: stable
+      - name: Clone deps (fresh, never the VM copies)
+        run: |
+          mkdir -p lib && cd lib
+          git clone --depth 1 https://github.com/lidofinance/lend.git
+          git clone --depth 1 https://github.com/foundry-rs/forge-std.git
+          cd ..
+      - name: Build + local tests
+        run: |
+          forge build
+          forge test -vv
+
+  fork:
+    name: Live-fork tests (needs RPC)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: core
+    defaults:
+      run:
+        working-directory: bughunt/lido-lend/fork-tests
+    steps:
+      - uses: actions/checkout@v4
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: stable
+      - name: Clone deps (fresh, never the VM copies)
+        run: |
+          mkdir -p lib && cd lib
+          git clone --depth 1 https://github.com/lidofinance/lend.git
+          git clone --depth 1 https://github.com/foundry-rs/forge-std.git
+          cd ..
+      - name: Fork tests (RPC fallback chain)
+        env:
+          RPC_PRIMARY: ${{ inputs.rpc_url }}
+        run: |
+          for url in "$RPC_PRIMARY" "https://eth-mainnet.public.blastapi.io" "https://ethereum.publicnode.com"; do
+            echo "== trying RPC $url"
+            if RPC_URL="$url" forge test --match-path test/LidoLendFork.t.sol --fork-url "$url" -vv; then
+              echo "LidoLendFork tests PASSED with $url" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "== failed with $url, trying next RPC"
+          done
+          echo "all RPC endpoints failed" >&2
+          exit 1
+
+  step4:
+    name: Production-controller settle proof (H1/H3 decider)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    needs: core
+    steps:
+      - uses: actions/checkout@v4
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: stable
+      - name: Clone lend-markets (fresh, with submodules)
+        run: |
+          git clone --depth 1 --recursive https://github.com/lidofinance/lend-markets.git lend-markets
+      - name: Add the step-4 proof test
+        run: |
+          cp bughunt/lido-lend/step4-test/SettleHealthyBorrowerProof.t.sol lend-markets/test/fork/
+          ls -la lend-markets/test/fork/SettleHealthyBorrowerProof.t.sol
+      - name: Pin Foundry to the repo's .foundryref (best effort, else stable)
+        run: |
+          cd lend-markets
+          REF="$(cat .foundryref 2>/dev/null | tr -d 'v \n\r' || true)"
+          echo "pinned ref: ${REF:-<none>}"
+          if [ -n "$REF" ]; then
+            foundryup --version "$REF" || echo "pinned toolchain unavailable, keeping stable"
+          fi
+          forge --version
+      - name: Step-4 proof test (RPC fallback chain)
+        env:
+          RPC_PRIMARY: ${{ inputs.rpc_url }}
+        run: |
+          cd lend-markets
+          for url in "$RPC_PRIMARY" "https://eth-mainnet.public.blastapi.io"; do
+            echo "== step-4 proof with RPC $url"
+            if RPC_URL="$url" DEPLOYMENT_RUN= PREPARE_MARKETS=false forge test --match-path 'test/fork/SettleHealthyBorrowerProof.t.sol' -vv; then
+              echo "Step-4 proof test completed with $url" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "== failed with $url, trying next RPC"
+          done
+          echo "step-4 proof could not complete on any RPC" >&2
+          exit 1
+      - name: Repo's own fork suite (sanity, non-blocking)
+        continue-on-error: true
+        env:
+          RPC_PRIMARY: ${{ inputs.rpc_url }}
+        run: |
+          cd lend-markets
+          RPC_URL="$RPC_PRIMARY" DEPLOYMENT_RUN= PREPARE_MARKETS=false forge test --match-path 'test/fork/**' -vv
