@@ -46,7 +46,8 @@ jobs:
       - name: Build + local tests
         run: |
           forge build
-          forge test -vv
+          # Core suite only: LidoLendFork.t.sol needs a live RPC (its own job).
+          forge test --match-path test/LidoLendCore.t.sol -vv
 
   fork:
     name: Live-fork tests (needs RPC)
