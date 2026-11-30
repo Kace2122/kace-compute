@@ -420,7 +420,7 @@ contract LidoLendForkTest is Test {
     function test_T1b_T3b_live_settle_conditional() public view {
         Market memory m = ILiveCore(CORE).market(MARKET_ID);
         if (m.totalBorrowAssets == 0) {
-            console.log("T1b/T3b: live market has zero borrows — settle proof deferred.");
+            console.log("T1b/T3b: live market has zero borrows - settle proof deferred.");
             console.log("T1b/T3b: run the repo fork fixture per RUNBOOK.md once borrows exist.");
             assertTrue(ILiveCore(CORE).isSettlementEnabled(MARKET_ID));
             return;
