@@ -1,0 +1,24 @@
+name: x-read-probe
+on:
+  workflow_dispatch: {}
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Probe fxtwitter/vxtwitter for queued X posts
+        run: |
+          mkdir -p out
+          pairs="encoteki:2127291976248943011 Web3Manish:2127016523147743453 bountywriteups:2127340515121410057 W3B_AI_SR:2127368041310605746 Build3DAO:2127369238684086632 W3B_AI_SR:2127359233184436600"
+          for p in $pairs; do
+            user="${p%%:*}"; id="${p##*:}"
+            for host in fxtwitter.com vxtwitter.com; do
+              code=$(curl -s -m 30 -A "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36" "https://$host/$user/status/$id" -o "out/${id}-${host}.html" -w "%{http_code}" || echo "000")
+              echo "$id $host $code $(wc -c < "out/${id}-${host}.html" 2>/dev/null || echo 0)"
+            done
+          done
+          ls -la out/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: x-probe
+          path: out/
+          if-no-files-found: error
