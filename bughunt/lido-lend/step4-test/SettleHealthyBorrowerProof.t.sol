@@ -49,7 +49,7 @@ abstract contract SettleHealthyBorrowerProofForkBase is ForkMarketStack {
 
     address internal SUPPLIER;
     address internal OPERATOR;
-    address internal BORROWER;
+    // BORROWER is inherited from ForkMarketStack (do NOT redeclare: solc 9097).
     uint256 internal borrowAssets;
 
     constructor(string memory role) ForkMarketStack(role) {}
