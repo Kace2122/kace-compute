@@ -3,7 +3,7 @@ pragma solidity ^0.8.17;
 
 import "forge-std/Test.sol";
 
-/// @title Tetu (Immunefi) Pass 2 — fork proofs, Polygon mainnet fork.
+/// @title Tetu (Immunefi) Pass 2 - fork proofs, Polygon mainnet fork.
 /// @notice Read-only + simulated txs on a fork. Nothing touches mainnet.
 /// @dev Minimal interfaces only; no Tetu source is compiled here.
 interface IERC20 {
@@ -194,7 +194,7 @@ contract TetuForkTest is Test {
     // enough to trip the vault's exit slippage would cost far more than the $430k vault holds.
     function test_T2_withdrawAfterPriceMove() public {
         // move the USDC/USDT pool price with a 2,000,000 USDT -> USDC swap
-        // (limit: 2x current sqrt — type(uint160).max exceeds UniV3 MAX_SQRT_RATIO and reverts SPL)
+        // (limit: 2x current sqrt - type(uint160).max exceeds UniV3 MAX_SQRT_RATIO and reverts SPL)
         deal(USDT, address(this), 2_000_000e6);
         (uint160 sqrtBefore,,,,,,) = IPool(POOL).slot0();
         IPool(POOL).swap(address(this), false, int256(2_000_000e6), sqrtBefore * 2, "");
@@ -274,7 +274,7 @@ contract TetuForkTest is Test {
         vm.prank(operator);
         IController(CONTROLLER).changeAddress(4);
         assertEq(IController(CONTROLLER).liquidator(), newLiquidator, "T4: announced change did not apply");
-        // (e) proxy upgrade without announce reverts — use the WBTC vault, which has NO
+        // (e) proxy upgrade without announce reverts - use the WBTC vault, which has NO
         // pending announce. (NOTE: the USDC vault DOES have a pending gov-announced upgrade
         // with an expired timelock, so upgrading it is by-design execution, not a bypass.)
         vm.prank(operator);
@@ -284,9 +284,9 @@ contract TetuForkTest is Test {
         IController(CONTROLLER).upgradeProxy(proxies);
     }
 
-    // ================= T5: xTETU donation — attack path is DEAD: the live vault is stopped =================
+    // ================= T5: xTETU donation - attack path is DEAD: the live vault is stopped =================
     function test_T5_donationNotExtractable() public {
-        // live state: the v1 xTETU vault is STOPPED — deposits are disabled, only withdrawals stay open
+        // live state: the v1 xTETU vault is STOPPED - deposits are disabled, only withdrawals stay open
         assertFalse(IXtetu(XTETU).active(), "T5: xTETU vault unexpectedly active");
         uint256 ppfsBefore = IXtetu(XTETU).getPricePerFullShare();
         emit log_named_uint("T5 PPFS before", ppfsBefore);
@@ -300,7 +300,7 @@ contract TetuForkTest is Test {
         IXtetu(XTETU).deposit(100_000e18);
 
         // a donation still lands, but with deposits closed it can only BENEFIT existing holders
-        // (PPFS rises) — there is no victim deposit to front-run and no attacker deposit to exit
+        // (PPFS rises) - there is no victim deposit to front-run and no attacker deposit to exit
         vm.prank(EOA_USER);
         IERC20(TETU).transfer(XTETU, 100_000e18);
         uint256 ppfsAfter = IXtetu(XTETU).getPricePerFullShare();
@@ -366,7 +366,7 @@ contract TetuForkTest is Test {
         emit log_named_address("T11 new splitter impl", splitterImpl);
         emit log_named_address("T11 factory splitterImpl", IFactory(FACTORY).splitterImpl());
         assertEq(splitterImpl, IFactory(FACTORY).splitterImpl(), "T11: operator smuggled a custom splitter");
-        // the factory deploys insurance itself with `new VaultInsurance()` — the operator
+        // the factory deploys insurance itself with `new VaultInsurance()` - the operator
         // cannot choose its code at all; assert it is a fresh contract linked to the new vault
         assertGt(newInsurance.code.length, 0, "T11: new insurance has no code");
         assertTrue(newInsurance != address(0), "T11: new insurance is zero");
@@ -375,10 +375,10 @@ contract TetuForkTest is Test {
     // ================= T12: forwarder distribute is public by design; caller gains nothing =================
     // Live state (2 Dec): the TetuVoter holds 0 TETU while the WBTC vault already has
     // ~0.0019 TETU of undistributed claimable (rounding dust). Any distributeAll() that
-    // reaches it tries to pull more than the voter holds and reverts — so the public
+    // reaches it tries to pull more than the voter holds and reverts - so the public
     // distribute() cannot currently pay anyone, caller included.
     function test_T12_distributeGivesCallerNothing() public {
-        // (a) the voter distribution path is bricked by dust on live state — no new income needed
+        // (a) the voter distribution path is bricked by dust on live state - no new income needed
         uint256 wbtcClaimable = IVoter(VOTER).claimable(VAULT_WBTC);
         uint256 voterBal = IERC20(TETU).balanceOf(VOTER);
         emit log_named_uint("T12 voter TETU balance", voterBal);
@@ -402,6 +402,6 @@ contract TetuForkTest is Test {
         IForwarder(FORWARDER).distribute(TETU);
         uint256 callerAfter = IERC20(TETU).balanceOf(address(this));
         assertEq(callerAfter, callerBefore, "T12: caller received funds from distribute");
-        emit log_string("T12: distribute reverts on live state (voter dust) — caller gains nothing");
+        emit log_string("T12: distribute reverts on live state (voter dust) - caller gains nothing");
     }
 }
