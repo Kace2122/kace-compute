@@ -252,7 +252,7 @@ def build_multipart(draft):
         parts.append(("--%s\r\nContent-Disposition: form-data; name=\"%s\"\r\n\r\n%s\r\n"
                       % (boundary, name, value)).encode())
 
-    field("marketId", draft["marketId"])
+    field("marketAddress", draft["marketId"])
     field("note", draft["note"])
     for link in draft.get("links", []):
         field("links[]", link)
