@@ -95,6 +95,9 @@ jobs:
           version: stable
       - name: Clone lend-markets (fresh, with submodules)
         run: |
+          # lend-markets submodules use SSH URLs; the runner has no key.
+          # Rewrite SSH -> HTTPS before the recursive clone fetches them.
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
           git clone --depth 1 --recursive https://github.com/lidofinance/lend-markets.git lend-markets
       - name: Add the step-4 proof test
         run: |
