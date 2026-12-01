@@ -1,0 +1,51 @@
+# Tetu (Immunefi) Pass 2 — fork tests via GitHub Actions (2 Dec 2026)
+#
+# Why Actions: fork tests cannot run on the VM (anvil fork-init fails
+# through the VM egress proxy). GitHub Actions runners have a clean
+# network path to public Polygon RPCs.
+#
+# Tests are read-only fork tests + simulated txs on a fork: nothing
+# touches mainnet, no secrets, no spend. RPCs are public endpoints only.
+# Minimal interfaces only — no Tetu source is compiled (forge-std only).
+name: Tetu fork tests
+
+on:
+  workflow_dispatch:
+    inputs:
+      rpc_url:
+        description: "Polygon RPC URL (first try)"
+        required: false
+        default: "https://polygon-bor.publicnode.com"
+
+jobs:
+  fork:
+    name: Live-fork tests (needs RPC)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: bughunt/tetu/fork-tests
+    steps:
+      - uses: actions/checkout@v4
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: stable
+      - name: Clone forge-std (fresh, never the VM copies)
+        run: |
+          mkdir -p lib && cd lib
+          git clone --depth 1 https://github.com/foundry-rs/forge-std.git
+          cd ..
+      - name: Build
+        run: forge build
+      - name: Fork tests (RPC fallback chain)
+        run: |
+          for url in "${{ inputs.rpc_url }}" "https://polygon-rpc.com" "https://polygon-mainnet.public.blastapi.io" "https://polygon-bor.publicnode.com"; do
+            echo "== trying RPC $url"
+            if forge test --match-path test/TetuFork.t.sol --fork-url "$url" -vv; then
+              echo "TetuFork tests PASSED with $url" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "== failed with $url, trying next RPC"
+          done
+          echo "all RPC endpoints failed" >&2
+          exit 1
