@@ -62,6 +62,7 @@ interface IInvestFund {
 
 interface IForwarder {
     function distribute(address) external;
+    function registerIncome(address[] calldata, uint[] calldata, address, bool) external;
 }
 
 interface IFactory {
@@ -88,6 +89,7 @@ interface IPool {
 interface IXtetu {
     function deposit(uint256) external;
     function withdraw(uint256) external;
+    function active() external view returns (bool);
     function getPricePerFullShare() external view returns (uint256);
     function totalSupply() external view returns (uint256);
     function balanceOf(address) external view returns (uint256);
@@ -110,6 +112,7 @@ contract TetuForkTest is Test {
     address constant FACTORY = 0xaAd7a2517b0d0d15E3Da5C37C5371F7283cCc074;
     address constant HELPER = 0xab2422A4d8Ac985AE98F5Da3713988b420f24165;
     address constant XTETU = 0x225084D30cc297F3b177d9f93f5C3Ab8fb6a1454;
+    address constant GAUGE = 0x4ED1dD7838dE3ec37a2b30902D3c3BE9B50C94a0; // live MultiGauge (all V2 vaults)
     address constant POOL = 0xDaC8A8E6DBf8c690ec6815e0fF03491B2770255D;
 
     address operator;
@@ -180,26 +183,41 @@ contract TetuForkTest is Test {
         assertLe(pDiff * 10000 / priceBefore, 50, "T1: share price drifted >0.5% over round trip");
     }
 
-    // ================= T2: withdrawal after a pool-price move + emergency exit =================
+    // ================= T2: a pool-price move trips the vault's own slippage guard — transient, self-healing =================
     function test_T2_withdrawAfterPriceMove() public {
         // move the USDC/USDT pool price with a 100k USDT -> USDC swap
+        // (limit: 2x current sqrt — type(uint160).max exceeds UniV3 MAX_SQRT_RATIO and reverts SPL)
         deal(USDT, address(this), 100_000e6);
         (uint160 sqrtBefore,,,,,,) = IPool(POOL).slot0();
-        IPool(POOL).swap(address(this), false, int256(100_000e6), type(uint160).max, "");
-        (uint160 sqrtAfter,,,,,,) = IPool(POOL).slot0();
+        IPool(POOL).swap(address(this), false, int256(100_000e6), sqrtBefore * 2, "");
+        (uint160 sqrtMoved,,,,,,) = IPool(POOL).slot0();
         emit log_named_uint("T2 sqrtPrice before", uint256(sqrtBefore));
-        emit log_named_uint("T2 sqrtPrice after 100k swap", uint256(sqrtAfter));
-        assertTrue(sqrtAfter != sqrtBefore, "T2: pool price did not move");
+        emit log_named_uint("T2 sqrtPrice after 100k swap", uint256(sqrtMoved));
+        assertTrue(sqrtMoved != sqrtBefore, "T2: pool price did not move");
 
-        // a normal withdrawal must still succeed after the move (no brick on price level)
+        // deposit 50k, then try to withdraw at the moved price:
+        // the vault's beforeWithdraw slippage guard must REVERT (protects the withdrawer)
         uint256 dep = 50_000e6;
-        deal(USDC, address(this), dep);
+        uint256 proceeds = IERC20(USDC).balanceOf(address(this)); // swap proceeds, kept for the swap-back
+        deal(USDC, address(this), proceeds + dep);
         IERC20(USDC).approve(VAULT_USDC, dep);
         uint256 shares = IVaultV2(VAULT_USDC).deposit(dep, address(this));
         _rollPastWithdrawDelay();
+        vm.expectRevert(bytes("SLIPPAGE"));
+        IVaultV2(VAULT_USDC).redeem(shares, address(this), address(this));
+        emit log_string("T2: redeem at moved price reverted SLIPPAGE (guard working)");
+
+        // restore the pool price by swapping back, then the SAME withdrawal succeeds:
+        // the freeze is transient, not permanent
+        // (limit: half the moved sqrt — 0 is below UniV3 MIN_SQRT_RATIO and reverts SPL)
+        uint256 usdcBal = IERC20(USDC).balanceOf(address(this));
+        IPool(POOL).swap(address(this), true, int256(usdcBal), sqrtMoved / 2, "");
+        (uint160 sqrtRestored,,,,,,) = IPool(POOL).slot0();
+        emit log_named_uint("T2 sqrtPrice after swap-back", uint256(sqrtRestored));
+        _rollPastWithdrawDelay();
         uint256 got = IVaultV2(VAULT_USDC).redeem(shares, address(this), address(this));
-        emit log_named_uint("T2 USDC redeemed after price move", got);
-        assertGe(got, dep * 98 / 100, "T2: withdrawal after price move lost >2%");
+        emit log_named_uint("T2 USDC redeemed after price restored", got);
+        assertGe(got, dep * 98 / 100, "T2: withdrawal after price restore lost >2%");
     }
 
     function test_T2_emergencyExitRecoversFunds() public {
@@ -261,47 +279,39 @@ contract TetuForkTest is Test {
         vm.prank(operator);
         IController(CONTROLLER).changeAddress(4);
         assertEq(IController(CONTROLLER).liquidator(), newLiquidator, "T4: announced change did not apply");
-        // (e) proxy upgrade without announce reverts
+        // (e) proxy upgrade without announce reverts — use the WBTC vault, which has NO
+        // pending announce. (NOTE: the USDC vault DOES have a pending gov-announced upgrade
+        // with an expired timelock, so upgrading it is by-design execution, not a bypass.)
         vm.prank(operator);
         vm.expectRevert();
         address[] memory proxies = new address[](1);
-        proxies[0] = VAULT_USDC;
+        proxies[0] = VAULT_WBTC;
         IController(CONTROLLER).upgradeProxy(proxies);
     }
 
-    // ================= T5: xTETU donation cannot be extracted =================
+    // ================= T5: xTETU donation — attack path is DEAD: the live vault is stopped =================
     function test_T5_donationNotExtractable() public {
-        uint256 spent = 200_000e18; // 100k deposit + 100k donation
+        // live state: the v1 xTETU vault is STOPPED — deposits are disabled, only withdrawals stay open
+        assertFalse(IXtetu(XTETU).active(), "T5: xTETU vault unexpectedly active");
+        uint256 ppfsBefore = IXtetu(XTETU).getPricePerFullShare();
+        emit log_named_uint("T5 PPFS before", ppfsBefore);
+
+        // an attacker cannot deposit at all
         deal(TETU, EOA_USER, 200_000e18);
-        deal(TETU, EOA_VICTIM, 100_000e18);
-        // attacker deposits 100k TETU (EOA: isAllowedUser passes isNotSmartContract)
         vm.prank(EOA_USER);
-        IERC20(TETU).approve(XTETU, 100_000e18);
+        IERC20(TETU).approve(XTETU, 200_000e18);
         vm.prank(EOA_USER);
+        vm.expectRevert(bytes("SV: Not active"));
         IXtetu(XTETU).deposit(100_000e18);
-        uint256 attackerShares = IXtetu(XTETU).balanceOf(EOA_USER);
-        emit log_named_uint("T5 attacker xTETU shares", attackerShares);
-        assertGt(attackerShares, 0, "T5: attacker got no shares");
-        // attacker donates 100k TETU straight to the vault (inflates PPFS)
+
+        // a donation still lands, but with deposits closed it can only BENEFIT existing holders
+        // (PPFS rises) — there is no victim deposit to front-run and no attacker deposit to exit
         vm.prank(EOA_USER);
         IERC20(TETU).transfer(XTETU, 100_000e18);
-        // victim deposits 100k TETU at the inflated price: must still mint shares, no silent theft
-        uint256 victimBalBefore = IERC20(TETU).balanceOf(EOA_VICTIM);
-        vm.prank(EOA_VICTIM);
-        IERC20(TETU).approve(XTETU, 100_000e18);
-        vm.prank(EOA_VICTIM);
-        IXtetu(XTETU).deposit(100_000e18);
-        uint256 victimShares = IXtetu(XTETU).balanceOf(EOA_VICTIM);
-        emit log_named_uint("T5 victim xTETU shares", victimShares);
-        assertGt(victimShares, 0, "T5: victim deposit minted zero shares");
-        assertEq(IERC20(TETU).balanceOf(EOA_VICTIM), victimBalBefore - 100_000e18, "T5: victim paid != 100k");
-        // attacker exits everything: must recover LESS than the 200k spent (donation is a loss)
-        vm.prank(EOA_USER);
-        IXtetu(XTETU).withdraw(attackerShares);
-        uint256 attackerOut = IERC20(TETU).balanceOf(EOA_USER);
-        emit log_named_uint("T5 attacker TETU recovered", attackerOut);
-        assertLt(attackerOut, spent, "T5: attacker extracted MORE than spent (donation attack works)");
-        assertLt(attackerOut, 150_000e18, "T5: attacker recovered suspiciously much");
+        uint256 ppfsAfter = IXtetu(XTETU).getPricePerFullShare();
+        emit log_named_uint("T5 PPFS after 100k donation", ppfsAfter);
+        assertGt(ppfsAfter, ppfsBefore, "T5: donation did not raise PPFS for existing holders");
+        assertEq(IERC20(TETU).balanceOf(EOA_USER), 100_000e18, "T5: attacker balance moved unexpectedly");
     }
 
     // ================= T7: DepositHelper minSharesOut enforced =================
@@ -347,7 +357,7 @@ contract TetuForkTest is Test {
         uint256 lenBefore = IFactory(FACTORY).deployedVaultsLength();
         vm.prank(operator);
         IFactory(FACTORY).createVault(
-            USDC, "TETU TEST VAULT", "ttTEST", address(0x1234), 1000
+            USDC, "TETU TEST VAULT", "ttTEST", GAUGE, 1000
         );
         uint256 lenAfter = IFactory(FACTORY).deployedVaultsLength();
         assertEq(lenAfter, lenBefore + 1, "T11: vault not created");
@@ -369,10 +379,26 @@ contract TetuForkTest is Test {
 
     // ================= T12: forwarder distribute is public by design; caller gains nothing =================
     function test_T12_distributeGivesCallerNothing() public {
-        uint256 balBefore = IERC20(USDC).balanceOf(address(this));
-        IForwarder(FORWARDER).distribute(USDC);
-        uint256 balAfter = IERC20(USDC).balanceOf(address(this));
-        assertEq(balAfter, balBefore, "T12: caller received funds from distribute");
-        emit log_named_uint("T12 forwarder USDC balance", IERC20(USDC).balanceOf(FORWARDER));
+        // queue 10,000 TETU as forwarder income (registerIncome is public; strategies call it
+        // after reward liquidation — the test contract plays that role here)
+        deal(TETU, address(this), 10_000e18);
+        IERC20(TETU).approve(FORWARDER, 10_000e18);
+        address[] memory tokens = new address[](1);
+        tokens[0] = TETU;
+        uint[] memory amounts = new uint[](1);
+        amounts[0] = 10_000e18;
+        IForwarder(FORWARDER).registerIncome(tokens, amounts, VAULT_USDC, false);
+
+        // anyone may call distribute; the caller must receive nothing — funds go to
+        // investFund (1%) + voter gauges (99%)
+        uint256 callerBefore = IERC20(TETU).balanceOf(address(this));
+        uint256 fundBefore = IERC20(TETU).balanceOf(INVESTFUND);
+        IForwarder(FORWARDER).distribute(TETU);
+        uint256 callerAfter = IERC20(TETU).balanceOf(address(this));
+        uint256 fundAfter = IERC20(TETU).balanceOf(INVESTFUND);
+        assertEq(callerAfter, callerBefore, "T12: caller received funds from distribute");
+        assertEq(fundAfter - fundBefore, 100e18, "T12: investFund did not receive its 1% share");
+        emit log_named_uint("T12 TETU to investFund", fundAfter - fundBefore);
+        emit log_named_uint("T12 forwarder TETU left", IERC20(TETU).balanceOf(FORWARDER));
     }
 }
