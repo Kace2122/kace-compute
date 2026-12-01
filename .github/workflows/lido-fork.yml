@@ -103,6 +103,13 @@ jobs:
         run: |
           cp bughunt/lido-lend/step4-test/SettleHealthyBorrowerProof.t.sol lend-markets/test/fork/
           ls -la lend-markets/test/fork/SettleHealthyBorrowerProof.t.sol
+      - name: Build deployCode anchors (Bundler3 etc.)
+        run: |
+          cd lend-markets
+          # forge test omits script-only deps loaded via vm.deployCode (Makefile
+          # comment, build-deps target). Without this, setUp() fails with
+          # "vm.deployCode: no matching artifact found" (run 46591401252).
+          forge build script/Bundler3Anchor.sol script/CircuitBreakerAnchor.sol script/VaultV2Anchor.sol
       - name: Pin Foundry to the repo's .foundryref (best effort, else stable)
         run: |
           cd lend-markets
