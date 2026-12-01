@@ -1,0 +1,109 @@
+# mailtm-verify: read a Firebase email-verification message from a mail.tm
+# inbox (GitHub runner IP is not blocked by mail.tm, unlike the VM egress)
+# and apply the oobCode via the Identity Toolkit REST API.
+# Prints ONLY statuses -- never the token, the link, or the oobCode.
+name: mailtm-verify
+on:
+  workflow_dispatch:
+    inputs:
+      email_a:
+        description: "mail.tm address for account A"
+        required: true
+      password_a:
+        description: "mail.tm password for account A"
+        required: true
+      email_b:
+        description: "mail.tm address for account B"
+        required: true
+      password_b:
+        description: "mail.tm password for account B"
+        required: true
+      apikey:
+        description: "Firebase web apiKey (public client config)"
+        required: true
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify both accounts
+        env:
+          EMAIL_A: ${{ inputs.email_a }}
+          PASSWORD_A: ${{ inputs.password_a }}
+          EMAIL_B: ${{ inputs.email_b }}
+          PASSWORD_B: ${{ inputs.password_b }}
+          APIKEY: ${{ inputs.apikey }}
+        run: |
+          python3 - <<'PYEOF'
+          import json, os, re, subprocess, time, urllib.request
+
+          def post_json(url, payload, headers=None):
+              req = urllib.request.Request(
+                  url, data=json.dumps(payload).encode(),
+                  headers={"Content-Type": "application/json", **(headers or {})},
+                  method="POST")
+              with urllib.request.urlopen(req, timeout=60) as r:
+                  return json.load(r)
+
+          def get_json(url, headers=None):
+              req = urllib.request.Request(url, headers=headers or {}, method="GET")
+              with urllib.request.urlopen(req, timeout=60) as r:
+                  return json.load(r)
+
+          def verify_one(email, password, apikey):
+              print(f"== {email} ==", flush=True)
+              try:
+                  tok = post_json("https://api.mail.tm/token",
+                                  {"address": email, "password": password})["token"]
+              except Exception as e:
+                  print("mail.tm token FAILED:", type(e).__name__, flush=True)
+                  return False
+              print("mail.tm token: OK", flush=True)
+              link = None
+              for attempt in range(10):
+                  try:
+                      msgs = get_json("https://api.mail.tm/messages",
+                                      {"Authorization": "Bearer " + tok})
+                      members = msgs.get("hydra:member", [])
+                  except Exception as e:
+                      print(f"inbox poll {attempt+1}: FAILED {type(e).__name__}", flush=True)
+                      members = []
+                  print(f"inbox poll {attempt+1}: {len(members)} message(s)", flush=True)
+                  for m in members:
+                      subj = (m.get("subject") or "")
+                      frm = (m.get("from") or {}).get("address", "")
+                      print(f"  - from={frm} subject={subj}", flush=True)
+                      if "verif" in subj.lower():
+                          full = get_json(f"https://api.mail.tm/messages/{m['id']}",
+                                          {"Authorization": "Bearer " + tok})
+                          text = json.dumps(full)
+                          mm = re.search(r"oobCode=([A-Za-z0-9_\-]+)", text)
+                          if mm:
+                              link = mm.group(1)
+                              print("  oobCode found: YES", flush=True)
+                              break
+                  if link:
+                      break
+                  time.sleep(20)
+              if not link:
+                  print("RESULT: no verification code found", flush=True)
+                  return False
+              try:
+                  res = post_json(
+                      f"https://identitytoolkit.googleapis.com/v1/accounts:update?key={apikey}",
+                      {"oobCode": link})
+                  print("accounts:update emailVerified:", res.get("emailVerified"), flush=True)
+                  print("RESULT: VERIFIED" if res.get("emailVerified") else "RESULT: NOT VERIFIED", flush=True)
+                  return bool(res.get("emailVerified"))
+              except Exception as e:
+                  print("accounts:update FAILED:", type(e).__name__, flush=True)
+                  try:
+                      print("  body:", e.read().decode()[:200], flush=True)
+                  except Exception:
+                      pass
+                  return False
+
+          apikey = os.environ["APIKEY"]
+          ra = verify_one(os.environ["EMAIL_A"], os.environ["PASSWORD_A"], apikey)
+          rb = verify_one(os.environ["EMAIL_B"], os.environ["PASSWORD_B"], apikey)
+          print(f"SUMMARY: A={'VERIFIED' if ra else 'FAIL'} B={'VERIFIED' if rb else 'FAIL'}", flush=True)
+          PYEOF
