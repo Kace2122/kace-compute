@@ -31,12 +31,14 @@ env:
 jobs:
   unit:
     name: Unit + RPC fast-path + genesis (T02/T03/T04/T05-unit/T08/T09/T16/T17-partial)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     timeout-minutes: 330
     steps:
       - uses: actions/checkout@v4
       - name: Rust 1.85.0
         uses: dtolnay/rust-toolchain@1.85.0
+        with:
+          components: rustfmt
       - name: System deps
         run: |
           sudo apt-get update -qq
@@ -45,7 +47,7 @@ jobs:
       - name: Cargo cache
         uses: Swatinem/rust-cache@v2
         with:
-          key: btc-hyper-unit-v1
+          key: btc-hyper-unit-v2
           cache-on-failure: true
       - name: Clone giga-svm at pinned commit
         run: |
@@ -124,12 +126,14 @@ jobs:
 
   cluster:
     name: Local 2-validator cluster (T01/T05/T07/T16/T17-full)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     timeout-minutes: 330
     steps:
       - uses: actions/checkout@v4
       - name: Rust 1.85.0
         uses: dtolnay/rust-toolchain@1.85.0
+        with:
+          components: rustfmt
       - name: System deps
         run: |
           sudo apt-get update -qq
@@ -138,7 +142,7 @@ jobs:
       - name: Cargo cache
         uses: Swatinem/rust-cache@v2
         with:
-          key: btc-hyper-cluster-v1
+          key: btc-hyper-cluster-v2
           cache-on-failure: true
       - name: Clone giga-svm at pinned commit
         run: |
