@@ -23,15 +23,14 @@ use solana_sdk::{
     pubkey::Pubkey,
     rent::Rent,
     signature::{Keypair, Signer},
-    system_program,
     sysvar,
     transaction::{Transaction, TransactionError},
 };
-use solana_sdk::instruction::InstructionError;
 use std::{collections::BTreeMap, env, fs, process::ExitCode, str::FromStr};
 
 // ---------------------------------------------------------------- constants
 const PROGRAM_ID: &str = "Cyz7fwhJomMxGtNtj752YcuoSvKASRaYTzrxhHu31FaC";
+const SYSTEM_PROGRAM_ID: &str = "11111111111111111111111111111111"; // solana-sdk 3.x dropped system_program from the facade
 const TOKEN_PROGRAM_ID: &str = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 const MINT: &str = "5kqi4kDq56H9UfHq14jXtmy189zpyxaYdXCQ4qHvDtHW";
 const CONFIG_ADDR: &str = "HP7b3ehsrh1V4ua1BaLnGR89ywMtGxbxh5vC1ac9eUVp";
@@ -233,7 +232,7 @@ fn claim_ix(
             AccountMeta::new(cfg.treasury_sol, false),
             AccountMeta::new_readonly(sysvar::instructions::ID, false),
             AccountMeta::new_readonly(cfg.token_program, false),
-            AccountMeta::new_readonly(system_program::ID, false),
+            AccountMeta::new_readonly(pk(SYSTEM_PROGRAM_ID), false),
         ],
         data,
     }
@@ -276,7 +275,7 @@ fn pay_sol_ix(player: Pubkey, cfg: &Addrs, ps: Pubkey, kind: u8, seq: u64, lampo
             AccountMeta::new(cfg.config, false),
             AccountMeta::new(ps, false),
             AccountMeta::new(cfg.treasury_sol, false),
-            AccountMeta::new_readonly(system_program::ID, false),
+            AccountMeta::new_readonly(pk(SYSTEM_PROGRAM_ID), false),
         ],
         data,
     }
@@ -340,7 +339,7 @@ fn cancel_ix(settler: Pubkey, cfg: &Addrs, wallet: Pubkey, ps: Pubkey, voucher: 
             AccountMeta::new_readonly(cfg.config, false),
             AccountMeta::new_readonly(wallet, false),
             AccountMeta::new(ps, false),
-            AccountMeta::new_readonly(system_program::ID, false),
+            AccountMeta::new_readonly(pk(SYSTEM_PROGRAM_ID), false),
             AccountMeta::new_readonly(sysvar::instructions::ID, false),
         ],
         data,
@@ -489,13 +488,13 @@ impl Harness {
                 // their account data with the snapshot would break loading.
                 continue;
             }
-            svm.add_account(pk(addr), acct_from_json(a));
+            svm.set_account(pk(addr), acct_from_json(a));
         }
         // vault_authority PDA holds no lamports on chain (null account);
         // Anchor only checks its derivation, so add an empty placeholder.
-        svm.add_account(
+        svm.set_account(
             self.cfg.vault_authority,
-            Account { lamports: 0, data: vec![], owner: system_program::ID, executable: false, rent_epoch: 0 },
+            Account { lamports: 0, data: vec![], owner: pk(SYSTEM_PROGRAM_ID), executable: false, rent_epoch: 0 },
         );
         svm
     }
@@ -515,7 +514,8 @@ impl Harness {
         let tx = Transaction::new_signed_with_payer(ixs, Some(payer), signers, bh);
         match svm.send_transaction(tx) {
             Ok(_) => Ok(()),
-            Err(e) => Err(fmt_tx_err(&e)),
+            // litesvm 0.9: Err is FailedTransactionMetadata { err, meta }
+            Err(f) => Err(fmt_tx_err(&f.err)),
         }
     }
 
@@ -617,10 +617,10 @@ fn main() -> ExitCode {
         let (b_ps, bump) = pda(&[b"player", b.pubkey().as_ref()]);
         let mut svm = h.base_svm();
         Harness::set_clock(&mut svm, in_window, fixture_slot);
-        svm.add_account(b.pubkey(), Account { lamports: 1_000_000_000, data: vec![], owner: system_program::ID, executable: false, rent_epoch: 0 });
-        svm.add_account(b_ps, Account { lamports: rent_min(145), data: player_state_data(&b.pubkey(), bump, 0, 0, 0, 0, 0), owner: pk(PROGRAM_ID), executable: false, rent_epoch: 0 });
+        svm.set_account(b.pubkey(), Account { lamports: 1_000_000_000, data: vec![], owner: pk(SYSTEM_PROGRAM_ID), executable: false, rent_epoch: 0 });
+        svm.set_account(b_ps, Account { lamports: rent_min(145), data: player_state_data(&b.pubkey(), bump, 0, 0, 0, 0, 0), owner: pk(PROGRAM_ID), executable: false, rent_epoch: 0 });
         let b_tok = Keypair::new().pubkey();
-        svm.add_account(b_tok, Account { lamports: rent_min(165), data: token_account_data(&pk(MINT), &b.pubkey(), 10_000_000_000), owner: pk(TOKEN_PROGRAM_ID), executable: false, rent_epoch: 0 });
+        svm.set_account(b_tok, Account { lamports: rent_min(165), data: token_account_data(&pk(MINT), &b.pubkey(), 10_000_000_000), owner: pk(TOKEN_PROGRAM_ID), executable: false, rent_epoch: 0 });
         let cix = claim_ix(b.pubkey(), &h.cfg, b_ps, b_tok, &voucher);
         let r = h.send(&mut svm, &[real_ed_ix.clone(), cix], &b.pubkey(), &[&b]);
         match r {
@@ -649,10 +649,10 @@ fn main() -> ExitCode {
         let (b2_ps, bump) = pda(&[b"player", b2.pubkey().as_ref()]);
         let mut svm = h.base_svm();
         Harness::set_clock(&mut svm, in_window, fixture_slot);
-        svm.add_account(b2.pubkey(), Account { lamports: 1_000_000_000, data: vec![], owner: system_program::ID, executable: false, rent_epoch: 0 });
-        svm.add_account(b2_ps, Account { lamports: rent_min(145), data: player_state_data(&b2.pubkey(), bump, 10, 0, 0, 0, 0), owner: pk(PROGRAM_ID), executable: false, rent_epoch: 0 });
+        svm.set_account(b2.pubkey(), Account { lamports: 1_000_000_000, data: vec![], owner: pk(SYSTEM_PROGRAM_ID), executable: false, rent_epoch: 0 });
+        svm.set_account(b2_ps, Account { lamports: rent_min(145), data: player_state_data(&b2.pubkey(), bump, 10, 0, 0, 0, 0), owner: pk(PROGRAM_ID), executable: false, rent_epoch: 0 });
         let b2_tok = Keypair::new().pubkey();
-        svm.add_account(b2_tok, Account { lamports: rent_min(165), data: token_account_data(&pk(MINT), &b2.pubkey(), 10_000_000_000), owner: pk(TOKEN_PROGRAM_ID), executable: false, rent_epoch: 0 });
+        svm.set_account(b2_tok, Account { lamports: rent_min(165), data: token_account_data(&pk(MINT), &b2.pubkey(), 10_000_000_000), owner: pk(TOKEN_PROGRAM_ID), executable: false, rent_epoch: 0 });
         let cix = claim_ix(b2.pubkey(), &h.cfg, b2_ps, b2_tok, &voucher);
         let r = h.send(&mut svm, &[real_ed_ix.clone(), cix], &b2.pubkey(), &[&b2]);
         match r {
@@ -674,10 +674,10 @@ fn main() -> ExitCode {
         let (b_ps, bump) = pda(&[b"player", b.pubkey().as_ref()]);
         let mut svm = h.base_svm();
         Harness::set_clock(&mut svm, voucher.expiry + 1, fixture_slot);
-        svm.add_account(b.pubkey(), Account { lamports: 1_000_000_000, data: vec![], owner: system_program::ID, executable: false, rent_epoch: 0 });
-        svm.add_account(b_ps, Account { lamports: rent_min(145), data: player_state_data(&b.pubkey(), bump, 0, 0, 0, 0, 0), owner: pk(PROGRAM_ID), executable: false, rent_epoch: 0 });
+        svm.set_account(b.pubkey(), Account { lamports: 1_000_000_000, data: vec![], owner: pk(SYSTEM_PROGRAM_ID), executable: false, rent_epoch: 0 });
+        svm.set_account(b_ps, Account { lamports: rent_min(145), data: player_state_data(&b.pubkey(), bump, 0, 0, 0, 0, 0), owner: pk(PROGRAM_ID), executable: false, rent_epoch: 0 });
         let b_tok = Keypair::new().pubkey();
-        svm.add_account(b_tok, Account { lamports: rent_min(165), data: token_account_data(&pk(MINT), &b.pubkey(), 10_000_000_000), owner: pk(TOKEN_PROGRAM_ID), executable: false, rent_epoch: 0 });
+        svm.set_account(b_tok, Account { lamports: rent_min(165), data: token_account_data(&pk(MINT), &b.pubkey(), 10_000_000_000), owner: pk(TOKEN_PROGRAM_ID), executable: false, rent_epoch: 0 });
         let cix = claim_ix(b.pubkey(), &h.cfg, b_ps, b_tok, &voucher);
         let r = h.send(&mut svm, &[real_ed_ix.clone(), cix], &b.pubkey(), &[&b]);
         let a_ok = matches!(&r, Err(e) if is_custom(e, E_VOUCHER_EXPIRED));
@@ -691,13 +691,13 @@ fn main() -> ExitCode {
         let (b3_ps, bump3) = pda(&[b"player", b3.pubkey().as_ref()]);
         let mut svm2 = h.base_svm();
         Harness::set_clock(&mut svm2, now, fixture_slot);
-        svm2.add_account(b3.pubkey(), Account { lamports: 1_000_000_000, data: vec![], owner: system_program::ID, executable: false, rent_epoch: 0 });
-        svm2.add_account(b3_ps, Account { lamports: rent_min(145), data: player_state_data(&b3.pubkey(), bump3, 0, 0, 0, 0, 0), owner: pk(PROGRAM_ID), executable: false, rent_epoch: 0 });
+        svm2.set_account(b3.pubkey(), Account { lamports: 1_000_000_000, data: vec![], owner: pk(SYSTEM_PROGRAM_ID), executable: false, rent_epoch: 0 });
+        svm2.set_account(b3_ps, Account { lamports: rent_min(145), data: player_state_data(&b3.pubkey(), bump3, 0, 0, 0, 0, 0), owner: pk(PROGRAM_ID), executable: false, rent_epoch: 0 });
         let b3_tok = Keypair::new().pubkey();
-        svm2.add_account(b3_tok, Account { lamports: rent_min(165), data: token_account_data(&pk(MINT), &b3.pubkey(), 10_000_000_000), owner: pk(TOKEN_PROGRAM_ID), executable: false, rent_epoch: 0 });
+        svm2.set_account(b3_tok, Account { lamports: rent_min(165), data: token_account_data(&pk(MINT), &b3.pubkey(), 10_000_000_000), owner: pk(TOKEN_PROGRAM_ID), executable: false, rent_epoch: 0 });
         let msg2 = build_message(&pk(PROGRAM_ID), &b3.pubkey(), &v2);
         let sig2 = b3.sign_message(&msg2);
-        let ed2 = ed25519_ix(&b3.pubkey().to_bytes(), &sig2.to_bytes(), &msg2);
+        let ed2 = ed25519_ix(&b3.pubkey().to_bytes(), &sig2.as_ref(), &msg2);
         let cix2 = claim_ix(b3.pubkey(), &h.cfg, b3_ps, b3_tok, &v2);
         let r2 = h.send(&mut svm2, &[ed2, cix2], &b3.pubkey(), &[&b3]);
         let b_ok = matches!(&r2, Err(e) if is_custom(e, E_VOUCHER_EXPIRY_TOO_FAR));
@@ -710,13 +710,13 @@ fn main() -> ExitCode {
         let (b4_ps, bump4) = pda(&[b"player", b4.pubkey().as_ref()]);
         let mut svm3 = h.base_svm();
         Harness::set_clock(&mut svm3, now, fixture_slot);
-        svm3.add_account(b4.pubkey(), Account { lamports: 1_000_000_000, data: vec![], owner: system_program::ID, executable: false, rent_epoch: 0 });
-        svm3.add_account(b4_ps, Account { lamports: rent_min(145), data: player_state_data(&b4.pubkey(), bump4, 0, 0, 0, 0, 0), owner: pk(PROGRAM_ID), executable: false, rent_epoch: 0 });
+        svm3.set_account(b4.pubkey(), Account { lamports: 1_000_000_000, data: vec![], owner: pk(SYSTEM_PROGRAM_ID), executable: false, rent_epoch: 0 });
+        svm3.set_account(b4_ps, Account { lamports: rent_min(145), data: player_state_data(&b4.pubkey(), bump4, 0, 0, 0, 0, 0), owner: pk(PROGRAM_ID), executable: false, rent_epoch: 0 });
         let b4_tok = Keypair::new().pubkey();
-        svm3.add_account(b4_tok, Account { lamports: rent_min(165), data: token_account_data(&pk(MINT), &b4.pubkey(), 10_000_000_000), owner: pk(TOKEN_PROGRAM_ID), executable: false, rent_epoch: 0 });
+        svm3.set_account(b4_tok, Account { lamports: rent_min(165), data: token_account_data(&pk(MINT), &b4.pubkey(), 10_000_000_000), owner: pk(TOKEN_PROGRAM_ID), executable: false, rent_epoch: 0 });
         let msg3 = build_message(&pk(PROGRAM_ID), &b4.pubkey(), &v3);
         let sig3 = b4.sign_message(&msg3);
-        let ed3 = ed25519_ix(&b4.pubkey().to_bytes(), &sig3.to_bytes(), &msg3);
+        let ed3 = ed25519_ix(&b4.pubkey().to_bytes(), &sig3.as_ref(), &msg3);
         let cix3 = claim_ix(b4.pubkey(), &h.cfg, b4_ps, b4_tok, &v3);
         let r3 = h.send(&mut svm3, &[ed3, cix3], &b4.pubkey(), &[&b4]);
         let c_ok = matches!(&r3, Err(e) if is_custom(e, E_WRONG_VOUCHER_SIGNER));
@@ -744,13 +744,13 @@ fn main() -> ExitCode {
             let (b_ps, bump) = pda(&[b"player", b.pubkey().as_ref()]);
             let mut svm = h.base_svm();
             Harness::set_clock(&mut svm, now, fixture_slot);
-            svm.add_account(b.pubkey(), Account { lamports: 1_000_000_000, data: vec![], owner: system_program::ID, executable: false, rent_epoch: 0 });
-            svm.add_account(b_ps, Account { lamports: rent_min(145), data: player_state_data(&b.pubkey(), bump, 0, 0, 0, 0, 0), owner: pk(PROGRAM_ID), executable: false, rent_epoch: 0 });
+            svm.set_account(b.pubkey(), Account { lamports: 1_000_000_000, data: vec![], owner: pk(SYSTEM_PROGRAM_ID), executable: false, rent_epoch: 0 });
+            svm.set_account(b_ps, Account { lamports: rent_min(145), data: player_state_data(&b.pubkey(), bump, 0, 0, 0, 0, 0), owner: pk(PROGRAM_ID), executable: false, rent_epoch: 0 });
             let b_tok = Keypair::new().pubkey();
-            svm.add_account(b_tok, Account { lamports: rent_min(165), data: token_account_data(&pk(MINT), &b.pubkey(), 10_000_000_000), owner: pk(TOKEN_PROGRAM_ID), executable: false, rent_epoch: 0 });
+            svm.set_account(b_tok, Account { lamports: rent_min(165), data: token_account_data(&pk(MINT), &b.pubkey(), 10_000_000_000), owner: pk(TOKEN_PROGRAM_ID), executable: false, rent_epoch: 0 });
             let msg = build_message(&pk(PROGRAM_ID), &b.pubkey(), &v);
             let sig = b.sign_message(&msg);
-            let ed = ed25519_ix(&b.pubkey().to_bytes(), &sig.to_bytes(), &msg);
+            let ed = ed25519_ix(&b.pubkey().to_bytes(), &sig.as_ref(), &msg);
             let cix = claim_ix(b.pubkey(), &h.cfg, b_ps, b_tok, &v);
             let r = h.send(&mut svm, &[ed, cix], &b.pubkey(), &[&b]);
             let test = tag.split('-').next().unwrap().to_string();
@@ -787,10 +787,10 @@ fn main() -> ExitCode {
         let (p_ps, bump) = pda(&[b"player", p.pubkey().as_ref()]);
         let mut svm = h.base_svm();
         Harness::set_clock(&mut svm, h.fx.block_time, fixture_slot);
-        svm.add_account(p.pubkey(), Account { lamports: 1_000_000_000, data: vec![], owner: system_program::ID, executable: false, rent_epoch: 0 });
-        svm.add_account(p_ps, Account { lamports: rent_min(145), data: player_state_data(&p.pubkey(), bump, 0, 0, 0, 0, 0), owner: pk(PROGRAM_ID), executable: false, rent_epoch: 0 });
+        svm.set_account(p.pubkey(), Account { lamports: 1_000_000_000, data: vec![], owner: pk(SYSTEM_PROGRAM_ID), executable: false, rent_epoch: 0 });
+        svm.set_account(p_ps, Account { lamports: rent_min(145), data: player_state_data(&p.pubkey(), bump, 0, 0, 0, 0, 0), owner: pk(PROGRAM_ID), executable: false, rent_epoch: 0 });
         let p_tok = Keypair::new().pubkey();
-        svm.add_account(p_tok, Account { lamports: rent_min(165), data: token_account_data(&pk(MINT), &p.pubkey(), 1_000_000_000_000_000), owner: pk(TOKEN_PROGRAM_ID), executable: false, rent_epoch: 0 });
+        svm.set_account(p_tok, Account { lamports: rent_min(165), data: token_account_data(&pk(MINT), &p.pubkey(), 1_000_000_000_000_000), owner: pk(TOKEN_PROGRAM_ID), executable: false, rent_epoch: 0 });
         let mut seq: u64 = 0;
         let mut checked = 0usize;
         let mut bad: Vec<String> = vec![];
@@ -860,10 +860,10 @@ fn main() -> ExitCode {
         let (p_ps, bump) = pda(&[b"player", p.pubkey().as_ref()]);
         let mut svm = h.base_svm();
         Harness::set_clock(&mut svm, h.fx.block_time, fixture_slot);
-        svm.add_account(p.pubkey(), Account { lamports: 1_000_000_000, data: vec![], owner: system_program::ID, executable: false, rent_epoch: 0 });
-        svm.add_account(p_ps, Account { lamports: rent_min(145), data: player_state_data(&p.pubkey(), bump, 0, 0, 0, 0, 0), owner: pk(PROGRAM_ID), executable: false, rent_epoch: 0 });
+        svm.set_account(p.pubkey(), Account { lamports: 1_000_000_000, data: vec![], owner: pk(SYSTEM_PROGRAM_ID), executable: false, rent_epoch: 0 });
+        svm.set_account(p_ps, Account { lamports: rent_min(145), data: player_state_data(&p.pubkey(), bump, 0, 0, 0, 0, 0), owner: pk(PROGRAM_ID), executable: false, rent_epoch: 0 });
         let p_tok = Keypair::new().pubkey();
-        svm.add_account(p_tok, Account { lamports: rent_min(165), data: token_account_data(&pk(MINT), &p.pubkey(), 1_000_000_000), owner: pk(TOKEN_PROGRAM_ID), executable: false, rent_epoch: 0 });
+        svm.set_account(p_tok, Account { lamports: rent_min(165), data: token_account_data(&pk(MINT), &p.pubkey(), 1_000_000_000), owner: pk(TOKEN_PROGRAM_ID), executable: false, rent_epoch: 0 });
         let first = h.send(&mut svm, &[spend_ix(p.pubkey(), &h.cfg, p_ps, p_tok, 1_000, 0, 5, 0)], &p.pubkey(), &[&p]);
         let dup = h.send(&mut svm, &[spend_ix(p.pubkey(), &h.cfg, p_ps, p_tok, 1_000, 0, 5, 0)], &p.pubkey(), &[&p]);
         let lower = h.send(&mut svm, &[spend_ix(p.pubkey(), &h.cfg, p_ps, p_tok, 1_000, 0, 4, 0)], &p.pubkey(), &[&p]);
@@ -883,10 +883,10 @@ fn main() -> ExitCode {
         let (p_ps, bump) = pda(&[b"player", p.pubkey().as_ref()]);
         let mut svm = h.base_svm();
         Harness::set_clock(&mut svm, h.fx.block_time, fixture_slot);
-        svm.add_account(p.pubkey(), Account { lamports: 1_000_000_000, data: vec![], owner: system_program::ID, executable: false, rent_epoch: 0 });
-        svm.add_account(p_ps, Account { lamports: rent_min(145), data: player_state_data(&p.pubkey(), bump, 0, 0, 0, 0, 0), owner: pk(PROGRAM_ID), executable: false, rent_epoch: 0 });
+        svm.set_account(p.pubkey(), Account { lamports: 1_000_000_000, data: vec![], owner: pk(SYSTEM_PROGRAM_ID), executable: false, rent_epoch: 0 });
+        svm.set_account(p_ps, Account { lamports: rent_min(145), data: player_state_data(&p.pubkey(), bump, 0, 0, 0, 0, 0), owner: pk(PROGRAM_ID), executable: false, rent_epoch: 0 });
         let p_tok = Keypair::new().pubkey();
-        svm.add_account(p_tok, Account { lamports: rent_min(165), data: token_account_data(&pk(MINT), &p.pubkey(), 1_000_000_000), owner: pk(TOKEN_PROGRAM_ID), executable: false, rent_epoch: 0 });
+        svm.set_account(p_tok, Account { lamports: rent_min(165), data: token_account_data(&pk(MINT), &p.pubkey(), 1_000_000_000), owner: pk(TOKEN_PROGRAM_ID), executable: false, rent_epoch: 0 });
         let mut seq = 0u64;
         let mut all_ok = true;
         let mut notes = vec![];
@@ -925,7 +925,7 @@ fn main() -> ExitCode {
             let test = tag.split('-').next().unwrap().to_string();
             let mut svm = h.base_svm();
             Harness::set_clock(&mut svm, h.fx.block_time, fixture_slot);
-            svm.add_account(s.pubkey(), Account { lamports: 1_000_000_000, data: vec![], owner: system_program::ID, executable: false, rent_epoch: 0 });
+            svm.set_account(s.pubkey(), Account { lamports: 1_000_000_000, data: vec![], owner: pk(SYSTEM_PROGRAM_ID), executable: false, rent_epoch: 0 });
             let ix = settle_ix(s.pubkey(), &h.cfg, epoch, root, 0, last_hash, hash, amounts);
             let r = h.send(&mut svm, &[ix], &s.pubkey(), &[&s]);
             match r {
@@ -946,7 +946,7 @@ fn main() -> ExitCode {
         let n = Keypair::new();
         let mut svm = h.base_svm();
         Harness::set_clock(&mut svm, h.fx.block_time, fixture_slot);
-        svm.add_account(n.pubkey(), Account { lamports: 1_000_000_000, data: vec![], owner: system_program::ID, executable: false, rent_epoch: 0 });
+        svm.set_account(n.pubkey(), Account { lamports: 1_000_000_000, data: vec![], owner: pk(SYSTEM_PROGRAM_ID), executable: false, rent_epoch: 0 });
         // ended epoch (last_epoch) + future epoch (now/3600 + 10): both must
         // fail at the admin gate before the EpochNotEnded check is reached.
         let lh_data = h.fx.accounts[LEDGER_HEAD_ADDR].data.0.clone();
@@ -975,8 +975,8 @@ fn main() -> ExitCode {
         let (p_ps, bump) = pda(&[b"player", p.pubkey().as_ref()]);
         let mut svm = h.base_svm();
         Harness::set_clock(&mut svm, h.fx.block_time, fixture_slot);
-        svm.add_account(p.pubkey(), Account { lamports: 10_000_000_000, data: vec![], owner: system_program::ID, executable: false, rent_epoch: 0 });
-        svm.add_account(p_ps, Account { lamports: rent_min(145), data: player_state_data(&p.pubkey(), bump, 0, 0, 0, 0, 0), owner: pk(PROGRAM_ID), executable: false, rent_epoch: 0 });
+        svm.set_account(p.pubkey(), Account { lamports: 10_000_000_000, data: vec![], owner: pk(SYSTEM_PROGRAM_ID), executable: false, rent_epoch: 0 });
+        svm.set_account(p_ps, Account { lamports: rent_min(145), data: player_state_data(&p.pubkey(), bump, 0, 0, 0, 0, 0), owner: pk(PROGRAM_ID), executable: false, rent_epoch: 0 });
         let treas_before = svm.get_account(&h.cfg.treasury_sol).unwrap().lamports;
         let zero = h.send(&mut svm, &[pay_sol_ix(p.pubkey(), &h.cfg, p_ps, 0, 6, 0)], &p.pubkey(), &[&p]);
         let zero_ok = matches!(&zero, Err(e) if is_custom(e, E_ZERO_AMOUNT));
@@ -1003,7 +1003,7 @@ fn main() -> ExitCode {
         let mut svm = h.base_svm();
         // clock past the voucher expiry (cancel requires expiry passed)
         Harness::set_clock(&mut svm, voucher.expiry + 1, fixture_slot);
-        svm.add_account(s.pubkey(), Account { lamports: 1_000_000_000, data: vec![], owner: system_program::ID, executable: false, rent_epoch: 0 });
+        svm.set_account(s.pubkey(), Account { lamports: 1_000_000_000, data: vec![], owner: pk(SYSTEM_PROGRAM_ID), executable: false, rent_epoch: 0 });
         // wallet = the real voucher's player; player_state = a fresh PDA for
         // that wallet (cancel is init_if_needed, but validation fails first).
         let wallet = pk(&h.fx.txs.claim.claim_accounts["player"]);
