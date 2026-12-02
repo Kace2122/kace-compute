@@ -195,7 +195,7 @@ fn build_message(program: &Pubkey, player: &Pubkey, v: &Voucher) -> [u8; 172] {
 /// Canonical ed25519 verify instruction, same layout the program enforces:
 /// [1,0] + 7 u16 offsets (sig 48 / pk 16 / msg 112, size 172, all
 /// same-instruction) + pubkey + signature + message. Total 284 bytes.
-fn ed25519_ix(signer_pubkey: &[u8; 32], sig: &[u8; 64], msg: &[u8; 172]) -> Instruction {
+fn ed25519_ix(signer_pubkey: &[u8], sig: &[u8], msg: &[u8]) -> Instruction {
     let mut data = vec![1u8, 0u8];
     for v in [48u16, 0xFFFF, 16u16, 0xFFFF, 112u16, 172u16, 0xFFFF] {
         data.extend_from_slice(&v.to_le_bytes());
@@ -697,7 +697,7 @@ fn main() -> ExitCode {
         svm2.set_account(b3_tok, Account { lamports: rent_min(165), data: token_account_data(&pk(MINT), &b3.pubkey(), 10_000_000_000), owner: pk(TOKEN_PROGRAM_ID), executable: false, rent_epoch: 0 });
         let msg2 = build_message(&pk(PROGRAM_ID), &b3.pubkey(), &v2);
         let sig2 = b3.sign_message(&msg2);
-        let ed2 = ed25519_ix(&b3.pubkey().to_bytes(), &sig2.as_ref(), &msg2);
+        let ed2 = ed25519_ix(&b3.pubkey().to_bytes(), sig2.as_ref(), &msg2);
         let cix2 = claim_ix(b3.pubkey(), &h.cfg, b3_ps, b3_tok, &v2);
         let r2 = h.send(&mut svm2, &[ed2, cix2], &b3.pubkey(), &[&b3]);
         let b_ok = matches!(&r2, Err(e) if is_custom(e, E_VOUCHER_EXPIRY_TOO_FAR));
@@ -716,7 +716,7 @@ fn main() -> ExitCode {
         svm3.set_account(b4_tok, Account { lamports: rent_min(165), data: token_account_data(&pk(MINT), &b4.pubkey(), 10_000_000_000), owner: pk(TOKEN_PROGRAM_ID), executable: false, rent_epoch: 0 });
         let msg3 = build_message(&pk(PROGRAM_ID), &b4.pubkey(), &v3);
         let sig3 = b4.sign_message(&msg3);
-        let ed3 = ed25519_ix(&b4.pubkey().to_bytes(), &sig3.as_ref(), &msg3);
+        let ed3 = ed25519_ix(&b4.pubkey().to_bytes(), sig3.as_ref(), &msg3);
         let cix3 = claim_ix(b4.pubkey(), &h.cfg, b4_ps, b4_tok, &v3);
         let r3 = h.send(&mut svm3, &[ed3, cix3], &b4.pubkey(), &[&b4]);
         let c_ok = matches!(&r3, Err(e) if is_custom(e, E_WRONG_VOUCHER_SIGNER));
@@ -750,7 +750,7 @@ fn main() -> ExitCode {
             svm.set_account(b_tok, Account { lamports: rent_min(165), data: token_account_data(&pk(MINT), &b.pubkey(), 10_000_000_000), owner: pk(TOKEN_PROGRAM_ID), executable: false, rent_epoch: 0 });
             let msg = build_message(&pk(PROGRAM_ID), &b.pubkey(), &v);
             let sig = b.sign_message(&msg);
-            let ed = ed25519_ix(&b.pubkey().to_bytes(), &sig.as_ref(), &msg);
+            let ed = ed25519_ix(&b.pubkey().to_bytes(), sig.as_ref(), &msg);
             let cix = claim_ix(b.pubkey(), &h.cfg, b_ps, b_tok, &v);
             let r = h.send(&mut svm, &[ed, cix], &b.pubkey(), &[&b]);
             let test = tag.split('-').next().unwrap().to_string();
