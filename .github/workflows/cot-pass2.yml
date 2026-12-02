@@ -36,8 +36,8 @@ jobs:
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
-      - name: Rust 1.85.0
-        uses: dtolnay/rust-toolchain@1.85.0
+      - name: Rust 1.89.0
+        uses: dtolnay/rust-toolchain@1.89.0
         with:
           components: rustfmt
       - name: System deps
@@ -53,6 +53,7 @@ jobs:
       - name: Build harness
         working-directory: bughunt/cot/pass2/harness
         run: |
+          set -o pipefail
           cargo build --release 2>&1 | tee "$GITHUB_WORKSPACE/cot-build.log"
       - name: Run Pass 2 tests
         working-directory: bughunt/cot/pass2/harness
