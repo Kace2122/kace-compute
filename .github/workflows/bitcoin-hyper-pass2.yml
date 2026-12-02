@@ -1,0 +1,177 @@
+# Bitcoin Hyper (HackenProof DualDefense) Pass 2 — active tests via GitHub Actions
+#
+# Why Actions: the target is a Rust Solana-validator fork (Yona-Labs/giga-svm,
+# branch review/hacken-2026-11-23, commit 5c1a5821). Building it needs ~16 GB
+# RAM and a clean network path; the main VM has neither (no Rust toolchain,
+# ~0.9 GB headroom, flapping egress). GitHub-hosted runners do.
+#
+# Tests are read-only local tests on throwaway 2-validator clusters + unit
+# tests: nothing touches a live chain, no secrets, no spend, no kace accounts.
+# Only the 10 in-scope files are exercised; rpc.rs / clock.rs /
+# snapshot_bank_utils.rs are never targeted (out of contest scope).
+#
+# Test files (patched into the giga-svm checkout at run time):
+#   bughunt/bitcoin-hyper/pass2/genesis-btc-hyper-pass2.rs
+#     -> genesis/tests/btc_hyper_pass2.rs            (T03/T04/T08)
+#   bughunt/bitcoin-hyper/pass2/local-cluster-btc-hyper-pass2.rs
+#     -> local-cluster/tests/bitcoin_hyper_pass2.rs  (T01/T05/T07/T16)
+name: Bitcoin Hyper Pass 2
+
+on:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_INCREMENTAL: "false"
+  RUST_BACKTRACE: "1"
+  GIGA_REF: 5c1a5821169bc5c3475b80297fbf70f17a9c5967
+
+jobs:
+  unit:
+    name: Unit + RPC fast-path + genesis (T02/T03/T04/T05-unit/T08/T09/T16/T17-partial)
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust 1.85.0
+        uses: dtolnay/rust-toolchain@1.85.0
+      - name: System deps
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential pkg-config libudev-dev libssl-dev protobuf-compiler clang cmake
+          df -h
+      - name: Cargo cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: btc-hyper-unit-v1
+          cache-on-failure: true
+      - name: Clone giga-svm at pinned commit
+        run: |
+          git clone --depth 1 --branch review/hacken-2026-11-23 https://github.com/Yona-Labs/giga-svm.git giga-svm
+          cd giga-svm
+          test "$(git rev-parse HEAD)" = "$GIGA_REF" || { echo "HEAD mismatch: $(git rev-parse HEAD) != $GIGA_REF"; exit 1; }
+          echo "HEAD OK: $GIGA_REF"
+      - name: Apply Pass 2 test files
+        run: |
+          cp "$GITHUB_WORKSPACE/bughunt/bitcoin-hyper/pass2/genesis-btc-hyper-pass2.rs" giga-svm/genesis/tests/btc_hyper_pass2.rs
+          ls -la giga-svm/genesis/tests/btc_hyper_pass2.rs
+      - name: "T02: lookup-table revalidation regression"
+        working-directory: giga-svm
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          timeout 5400 cargo test --locked -p solana-core --lib banking_stage::consumer::tests::test_process_and_record_rechecks_lookup_tables -- --nocapture 2>&1 | tee "$GITHUB_WORKSPACE/t02.log"; ec=$?
+          echo "T02 exit: $ec" | tee -a "$GITHUB_STEP_SUMMARY"
+          df -h
+          exit $ec
+      - name: "T05-unit: decision-maker slot logic"
+        working-directory: giga-svm
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          timeout 1800 cargo test --locked -p solana-core --lib banking_stage::decision_maker::tests -- --nocapture 2>&1 | tee "$GITHUB_WORKSPACE/t05-unit.log"; ec=$?
+          echo "T05-unit exit: $ec" | tee -a "$GITHUB_STEP_SUMMARY"
+          exit $ec
+      - name: "T09-partial: banking_stage unit tests"
+        working-directory: giga-svm
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          timeout 1800 cargo test --locked -p solana-core --lib banking_stage::tests -- --nocapture 2>&1 | tee "$GITHUB_WORKSPACE/t09-partial.log"; ec=$?
+          echo "T09-partial exit: $ec" | tee -a "$GITHUB_STEP_SUMMARY"
+          exit $ec
+      - name: "T09/T16/T17-partial: rpc_fast_path suite"
+        working-directory: giga-svm
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          timeout 5400 cargo test --locked -p solana-rpc --test rpc_fast_path -- --nocapture 2>&1 | tee "$GITHUB_WORKSPACE/t09-t16-t17-rpc.log"; ec=$?
+          echo "rpc_fast_path exit: $ec" | tee -a "$GITHUB_STEP_SUMMARY"
+          df -h
+          exit $ec
+      - name: "T09: forwarding-queue-full rejection"
+        working-directory: giga-svm
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          timeout 1800 cargo test --locked -p solana-rpc --lib rpc::tests::test_rpc_send_transaction_rejects_full_forwarding_queue -- --nocapture 2>&1 | tee "$GITHUB_WORKSPACE/t09-queue-full.log"; ec=$?
+          echo "T09 queue-full exit: $ec" | tee -a "$GITHUB_STEP_SUMMARY"
+          exit $ec
+      - name: "T03/T04/T08: genesis binary checks"
+        working-directory: giga-svm
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          timeout 5400 cargo test --locked -p solana-genesis --test btc_hyper_pass2 -- --nocapture --test-threads=1 2>&1 | tee "$GITHUB_WORKSPACE/t03-t04-t08.log"; ec=$?
+          echo "genesis exit: $ec" | tee -a "$GITHUB_STEP_SUMMARY"
+          df -h
+          exit $ec
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: btc-hyper-pass2-unit-logs
+          path: |
+            t02.log
+            t05-unit.log
+            t09-partial.log
+            t09-t16-t17-rpc.log
+            t09-queue-full.log
+            t03-t04-t08.log
+
+  cluster:
+    name: Local 2-validator cluster (T01/T05/T07/T16/T17-full)
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust 1.85.0
+        uses: dtolnay/rust-toolchain@1.85.0
+      - name: System deps
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential pkg-config libudev-dev libssl-dev protobuf-compiler clang cmake
+          df -h
+      - name: Cargo cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: btc-hyper-cluster-v1
+          cache-on-failure: true
+      - name: Clone giga-svm at pinned commit
+        run: |
+          git clone --depth 1 --branch review/hacken-2026-11-23 https://github.com/Yona-Labs/giga-svm.git giga-svm
+          cd giga-svm
+          test "$(git rev-parse HEAD)" = "$GIGA_REF" || { echo "HEAD mismatch: $(git rev-parse HEAD) != $GIGA_REF"; exit 1; }
+          echo "HEAD OK: $GIGA_REF"
+      - name: Apply Pass 2 test files
+        run: |
+          cp "$GITHUB_WORKSPACE/bughunt/bitcoin-hyper/pass2/local-cluster-btc-hyper-pass2.rs" giga-svm/local-cluster/tests/bitcoin_hyper_pass2.rs
+          ls -la giga-svm/local-cluster/tests/bitcoin_hyper_pass2.rs
+      - name: "T17-full: invalid signature on local cluster"
+        working-directory: giga-svm
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          timeout 5400 cargo test --locked -p solana-local-cluster --test rpc_invalid_signature -- --nocapture --test-threads=1 2>&1 | tee "$GITHUB_WORKSPACE/t17-cluster.log"; ec=$?
+          echo "T17 cluster exit: $ec" | tee -a "$GITHUB_STEP_SUMMARY"
+          df -h
+          exit $ec
+      - name: "T01/T05/T07/T16: conflict flood + forwarding latency"
+        working-directory: giga-svm
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          timeout 3600 cargo test --locked -p solana-local-cluster --test bitcoin_hyper_pass2 -- --nocapture --test-threads=1 2>&1 | tee "$GITHUB_WORKSPACE/t01-t05-t07-t16-cluster.log"; ec=$?
+          echo "cluster pass2 exit: $ec" | tee -a "$GITHUB_STEP_SUMMARY"
+          df -h
+          exit $ec
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: btc-hyper-pass2-cluster-logs
+          path: |
+            t17-cluster.log
+            t01-t05-t07-t16-cluster.log
