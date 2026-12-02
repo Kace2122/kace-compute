@@ -1,0 +1,30 @@
+[package]
+name = "cot-pass2"
+version = "0.1.0"
+edition = "2021"
+
+# Fresh test harness written for the cot.gg Pass 2 lane (Dec 2026).
+# It does NOT use, import, or execute any code from the target repo
+# (github.com/Crypto-of-Thrones/core). All instruction layouts, account
+# layouts, discriminators and checks below were re-derived from the public
+# Anchor IDL + on-chain account data fetched read-only from mainnet.
+# The target program binary + SPL Token binary + account snapshots are
+# loaded from fixtures.json / fixtures2.json (snapshotted 2026-12-02).
+# Everything runs against a local LiteSVM fork. No live chain, no real funds,
+# no kace accounts. $0.
+
+[[bin]]
+name = "cot-pass2"
+path = "src/main.rs"
+
+[dependencies]
+litesvm = "0.8"
+solana-sdk = "3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+bs58 = "0.5"
+sha2 = "0.10"
+base64 = "0.22"
+
+[profile.release]
+debug = false

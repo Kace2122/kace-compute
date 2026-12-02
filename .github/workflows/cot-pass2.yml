@@ -1,0 +1,72 @@
+# cot.gg (Crypto of Thrones) Pass 2 — active tests via GitHub Actions
+#
+# Why Actions: the on-chain tests need a Rust LiteSVM harness. The main VM
+# has no Rust toolchain and ~0.9 GB headroom; the Prized box was
+# unreachable (egress flap) at lane time. GitHub-hosted runners do.
+#
+# The harness (bughunt/cot/pass2/harness) is FRESH code written for this
+# lane — it does NOT use, import or execute any code from the target repo
+# (github.com/Crypto-of-Thrones/core). It loads the target program ELF +
+# SPL Token ELF + account snapshots from fixtures.json / fixtures2.json
+# (snapshotted read-only from mainnet 2026-12-02) into a local LiteSVM
+# fork. No live chain, no real funds, no kace accounts. $0.
+#
+# Tests: T01 cross-player voucher replay, T02 nonce enforcement,
+# T03 expiry, T04 fee floor / T05 caps / T06 vault overdraft / T07
+# ledger_ref (tampered-voucher signature gate), T08 spend rounding,
+# T09 order_seq, T10 profiles, T11/T12 settle as non-settler,
+# T13 reanchor as non-admin, T14 pay_sol, T15 cancel as non-settler,
+# T16 mint authorities. Web/verifier tests T17-T24 run separately on the VM.
+name: cot.gg Pass 2
+
+on:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_INCREMENTAL: "false"
+  RUST_BACKTRACE: "1"
+
+jobs:
+  pass2:
+    name: LiteSVM fork tests (T01-T16)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust 1.85.0
+        uses: dtolnay/rust-toolchain@1.85.0
+        with:
+          components: rustfmt
+      - name: System deps
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential pkg-config libudev-dev libssl-dev protobuf-compiler clang cmake
+          df -h
+      - name: Cargo cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: cot-pass2-v1
+          cache-on-failure: true
+      - name: Build harness
+        working-directory: bughunt/cot/pass2/harness
+        run: |
+          cargo build --release 2>&1 | tee "$GITHUB_WORKSPACE/cot-build.log"
+      - name: Run Pass 2 tests
+        working-directory: bughunt/cot/pass2/harness
+        run: |
+          set -o pipefail
+          timeout 1500 ./target/release/cot-pass2 --fixtures ../fixtures.json --fixtures2 ../fixtures2.json 2>&1 | tee "$GITHUB_WORKSPACE/cot-pass2.log"
+          echo "harness exit: ${PIPESTATUS[0]}" | tee -a "$GITHUB_STEP_SUMMARY"
+          grep -E "^RESULT " "$GITHUB_WORKSPACE/cot-pass2.log" | tee -a "$GITHUB_STEP_SUMMARY" || true
+      - name: Upload logs + results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cot-pass2-logs
+          path: |
+            cot-build.log
+            cot-pass2.log
+            bughunt/cot/pass2/harness/results.json
