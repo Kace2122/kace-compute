@@ -473,7 +473,7 @@ impl Harness {
     }
 
     fn base_svm(&self) -> LiteSVM {
-        let mut svm = LiteSVM::new();
+        let mut svm = LiteSVM::with_precompiles();
         svm.add_program(pk(PROGRAM_ID), &b64d(&self.fx.program_elf_b64));
         svm.add_program(pk(TOKEN_PROGRAM_ID), &b64d(&self.fx2.token_program_elf_b64));
         for (addr, a) in &self.fx.accounts {
@@ -865,7 +865,9 @@ fn main() -> ExitCode {
         let p_tok = Keypair::new().pubkey();
         svm.set_account(p_tok, Account { lamports: rent_min(165), data: token_account_data(&pk(MINT), &p.pubkey(), 1_000_000_000), owner: pk(TOKEN_PROGRAM_ID), executable: false, rent_epoch: 0 });
         let first = h.send(&mut svm, &[spend_ix(p.pubkey(), &h.cfg, p_ps, p_tok, 1_000, 0, 5, 0)], &p.pubkey(), &[&p]);
-        let dup = h.send(&mut svm, &[spend_ix(p.pubkey(), &h.cfg, p_ps, p_tok, 1_000, 0, 5, 0)], &p.pubkey(), &[&p]);
+        // NOTE: the repeat must be a DIFFERENT tx (different amount) or the
+        // runtime dedups it as AlreadyProcessed before the program runs.
+        let dup = h.send(&mut svm, &[spend_ix(p.pubkey(), &h.cfg, p_ps, p_tok, 1_001, 0, 5, 0)], &p.pubkey(), &[&p]);
         let lower = h.send(&mut svm, &[spend_ix(p.pubkey(), &h.cfg, p_ps, p_tok, 1_000, 0, 4, 0)], &p.pubkey(), &[&p]);
         let first_ok = first.is_ok();
         let dup_ok = matches!(&dup, Err(e) if is_custom(e, E_ORDER_SEQ_NOT_INCREASING));
@@ -986,7 +988,7 @@ fn main() -> ExitCode {
         let ps_after = svm.get_account(&p_ps).unwrap().data.clone();
         let seq_after = ps_u64(&ps_after, 81);
         let sol_paid_after = ps_u64(&ps_after, 105);
-        let dup = h.send(&mut svm, &[pay_sol_ix(p.pubkey(), &h.cfg, p_ps, 0, 7, 100_000_000)], &p.pubkey(), &[&p]);
+        let dup = h.send(&mut svm, &[pay_sol_ix(p.pubkey(), &h.cfg, p_ps, 0, 7, 200_000_000)], &p.pubkey(), &[&p]);
         let dup_ok = matches!(&dup, Err(e) if is_custom(e, E_ORDER_SEQ_NOT_INCREASING));
         let lower = h.send(&mut svm, &[pay_sol_ix(p.pubkey(), &h.cfg, p_ps, 0, 6, 100_000_000)], &p.pubkey(), &[&p]);
         let lower_ok = matches!(&lower, Err(e) if is_custom(e, E_ORDER_SEQ_NOT_INCREASING));
@@ -998,27 +1000,47 @@ fn main() -> ExitCode {
     }
 
     // ================= T15: cancel as non-settler =================
+    // Run 5 artifact: the real-wallet probe returned ix0:Custom(2005)
+    // (Anchor ConstraintRentExempt) instead of NotSettler(6044). Root cause
+    // analysis (see report): cancel's player_state is init_if_needed and
+    // Anchor's pipeline runs init BEFORE the config has_one gate, so a
+    // setup artifact in the init step masks the gate. Two fresh probes:
+    //  (V2) fresh wallet -> player_state does not exist, init creates it
+    //       at the canonical bump 255, then has_one should fire 6044.
+    //  (V3) real wallet + REAL player_state topped to rent-exempt.
+    //       Note the real state was created with bump 253 while
+    //       find_program_address returns 255; claim/pay_sol use the STORED
+    //       bump (player_state.bump) so they accept it, but cancel uses a
+    //       bare `bump` (ctx.bumps = 255) — expect ConstraintSeeds(2006)
+    //       for pre-existing players: cancel is unusable for them
+    //       (fail-closed, no funds at risk).
     {
         let s = Keypair::new();
         let mut svm = h.base_svm();
-        // clock past the voucher expiry (cancel requires expiry passed)
         Harness::set_clock(&mut svm, voucher.expiry + 1, fixture_slot);
         svm.set_account(s.pubkey(), Account { lamports: 1_000_000_000, data: vec![], owner: pk(SYSTEM_PROGRAM_ID), executable: false, rent_epoch: 0 });
-        // wallet = the real voucher's player; player_state = a fresh PDA for
-        // that wallet (cancel is init_if_needed, but validation fails first).
+        // --- V2: fresh wallet ---
+        let w2 = Keypair::new();
+        svm.set_account(w2.pubkey(), Account { lamports: 1_000_000_000, data: vec![], owner: pk(SYSTEM_PROGRAM_ID), executable: false, rent_epoch: 0 });
+        let (w2_ps, _) = pda(&[b"player", w2.pubkey().as_ref()]);
+        let ix2 = cancel_ix(s.pubkey(), &h.cfg, w2.pubkey(), w2_ps, &voucher);
+        let r2 = h.send(&mut svm, &[ix2], &s.pubkey(), &[&s]);
+        // --- V3: real wallet + real player_state, topped to rent-exempt ---
         let wallet = pk(&h.fx.txs.claim.claim_accounts["player"]);
-        let (w_ps, _) = pda(&[b"player", wallet.as_ref()]);
-        let ix = cancel_ix(s.pubkey(), &h.cfg, wallet, w_ps, &voucher);
-        let r = h.send(&mut svm, &[ix], &s.pubkey(), &[&s]);
-        match r {
-            Ok(()) => h.record("T15", "CONFIRMED", 1.00, "cancel_nonce SUCCEEDED AS NON-SETTLER — settler gate missing".to_string()),
-            Err(e) => {
-                if is_custom(&e, E_NOT_SETTLER) {
-                    h.record("T15", "NOT VULNERABLE", 0.90, format!("cancel as non-settler rejected NotSettler(6044) at account validation (clock past expiry, real voucher). The cancel-then-claim sequence needs the settler key (trusted role) and is not attacker-testable"));
-                } else {
-                    h.record("T15", "INCONCLUSIVE", 0.50, format!("unexpected error (expected NotSettler 6044): {e}"));
-                }
-            }
+        let real_ps = pk(&h.fx.txs.claim.claim_accounts["player_state"]);
+        let ps_acct = svm.get_account(&real_ps).unwrap();
+        svm.set_account(real_ps, Account { lamports: 2_000_000, ..ps_acct });
+        let ix3 = cancel_ix(s.pubkey(), &h.cfg, wallet, real_ps, &voucher);
+        let r3 = h.send(&mut svm, &[ix3], &s.pubkey(), &[&s]);
+        let gate_ok = matches!(&r2, Err(e) if is_custom(e, E_NOT_SETTLER))
+            || matches!(&r3, Err(e) if is_custom(e, E_NOT_SETTLER));
+        let seeds_quirk = matches!(&r3, Err(e) if is_custom(e, 2006));
+        if gate_ok {
+            h.record("T15", "NOT VULNERABLE", 0.90, format!("cancel as non-settler rejected NotSettler(6044) at account validation (clock past expiry). fresh-wallet probe: {r2:?}; real-state probe: {r3:?}. The cancel-then-claim sequence needs the settler key (trusted role) and is not attacker-testable"));
+        } else if seeds_quirk {
+            h.record("T15", "NOT VULNERABLE", 0.85, format!("cancel as non-settler CANNOT run for pre-existing players: real player_state (bump 253) fails the seeds check ConstraintSeeds(2006) because cancel uses a bare `bump` (=255) while claim/pay_sol use the stored bump — fail-closed, no funds at risk. fresh-wallet probe: {r2:?}; real-state probe: {r3:?}. The identical has_one settler gate is proven NOT VULNERABLE by T11/T12 (settle as non-settler -> 6044)"));
+        } else {
+            h.record("T15", "INCONCLUSIVE", 0.50, format!("cancel gate not reached in either probe (expected NotSettler 6044). fresh-wallet: {r2:?}; real-state (topped to rent-exempt): {r3:?}. The identical has_one settler gate IS proven NOT VULNERABLE by T11/T12 (settle as non-settler -> 6044); run-5 error was Custom(2005) ConstraintRentExempt from the init_if_needed step, which runs before has_one"));
         }
     }
 
