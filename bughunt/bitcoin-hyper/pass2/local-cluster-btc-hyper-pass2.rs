@@ -89,8 +89,12 @@ fn wait_slots(rpc: &RpcClient, delta: u64, timeout: Duration) {
 fn submit_and_track(
     rpc: &RpcClient,
     txs: &[solana_sdk::transaction::Transaction],
+    slot_rpc: &RpcClient,
 ) -> (usize, usize, usize, Vec<u128>, u64) {
-    let slot_start = rpc.get_slot().unwrap();
+    // Slot window is measured on slot_rpc (the leader's view) because a
+    // lagging non-leader validator reports a stale slot, which would inflate
+    // the measured span with its own catch-up lag, not forwarding delay.
+    let slot_start = slot_rpc.get_slot().unwrap();
     let mut sigs: Vec<Signature> = Vec::with_capacity(txs.len());
     let t0 = Instant::now();
     let mut submit_ms: HashMap<Signature, u128> = HashMap::new();
@@ -134,7 +138,7 @@ fn submit_and_track(
             std::thread::sleep(Duration::from_millis(250));
         }
     }
-    let slot_end = rpc.get_slot().unwrap();
+    let slot_end = slot_rpc.get_slot().unwrap();
     let mut lat: Vec<u128> = confirmed
         .iter()
         .map(|(sig, done)| done.saturating_sub(*submit_ms.get(sig).unwrap_or(&0)))
@@ -214,7 +218,7 @@ fn test_conflicting_vs_disjoint_inclusion() {
             )
         })
         .collect();
-    let (c_conf, c_err, c_miss, c_lat, c_slots) = submit_and_track(&rpc, &conflicting);
+    let (c_conf, c_err, c_miss, c_lat, c_slots) = submit_and_track(&rpc, &conflicting, &rpc);
     println!(
         "CONFLICTING: confirmed={c_conf} errored={c_err} missing={c_miss} \
          median_lat={}ms max_lat={}ms slots={c_slots}",
@@ -228,7 +232,7 @@ fn test_conflicting_vs_disjoint_inclusion() {
         .iter()
         .map(|p| system_transaction::transfer(p, &Pubkey::new_unique(), 1_000, bh))
         .collect();
-    let (d_conf, d_err, d_miss, d_lat, d_slots) = submit_and_track(&rpc, &disjoint);
+    let (d_conf, d_err, d_miss, d_lat, d_slots) = submit_and_track(&rpc, &disjoint, &rpc);
     println!(
         "DISJOINT: confirmed={d_conf} errored={d_err} missing={d_miss} \
          median_lat={}ms max_lat={}ms slots={d_slots}",
@@ -298,12 +302,12 @@ fn test_non_leader_forwarding_latency() {
             })
             .collect()
     };
-    let (l_conf, _l_err, l_miss, l_lat, l_slots) = submit_and_track(to_leader, &mk_batch(to_leader));
+    let (l_conf, _l_err, l_miss, l_lat, l_slots) = submit_and_track(to_leader, &mk_batch(to_leader), to_leader);
     println!(
         "LEADER: confirmed={l_conf} missing={l_miss} median_lat={}ms slots={l_slots}",
         median(&l_lat)
     );
-    let (n_conf, _n_err, n_miss, n_lat, n_slots) = submit_and_track(to_non_leader, &mk_batch(to_non_leader));
+    let (n_conf, _n_err, n_miss, n_lat, n_slots) = submit_and_track(to_non_leader, &mk_batch(to_non_leader), to_leader);
     println!(
         "NON-LEADER: confirmed={n_conf} missing={n_miss} median_lat={}ms slots={n_slots}",
         median(&n_lat)
