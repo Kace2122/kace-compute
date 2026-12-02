@@ -55,6 +55,7 @@ jobs:
           echo "HEAD OK: $GIGA_REF"
       - name: Apply Pass 2 test files
         run: |
+          mkdir -p giga-svm/genesis/tests
           cp "$GITHUB_WORKSPACE/bughunt/bitcoin-hyper/pass2/genesis-btc-hyper-pass2.rs" giga-svm/genesis/tests/btc_hyper_pass2.rs
           ls -la giga-svm/genesis/tests/btc_hyper_pass2.rs
       - name: "T02: lookup-table revalidation regression"
@@ -96,7 +97,7 @@ jobs:
         continue-on-error: true
         run: |
           set -o pipefail
-          timeout 1800 cargo test --locked -p solana-rpc --lib rpc::tests::test_rpc_send_transaction_rejects_full_forwarding_queue -- --nocapture 2>&1 | tee "$GITHUB_WORKSPACE/t09-queue-full.log"; ec=$?
+          timeout 1800 cargo test --locked -p solana-rpc --lib test_rpc_send_transaction_rejects_full_forwarding_queue -- --nocapture 2>&1 | tee "$GITHUB_WORKSPACE/t09-queue-full.log"; ec=$?
           echo "T09 queue-full exit: $ec" | tee -a "$GITHUB_STEP_SUMMARY"
           exit $ec
       - name: "T03/T04/T08: genesis binary checks"
