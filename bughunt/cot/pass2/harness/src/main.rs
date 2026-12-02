@@ -473,7 +473,7 @@ impl Harness {
     }
 
     fn base_svm(&self) -> LiteSVM {
-        let mut svm = LiteSVM::with_precompiles();
+        let mut svm = LiteSVM::new().with_precompiles();
         svm.add_program(pk(PROGRAM_ID), &b64d(&self.fx.program_elf_b64));
         svm.add_program(pk(TOKEN_PROGRAM_ID), &b64d(&self.fx2.token_program_elf_b64));
         for (addr, a) in &self.fx.accounts {
