@@ -69,7 +69,7 @@ fn run_genesis(ledger: &Path, extra_args: &[String]) -> PathBuf {
     let vote_f = write_keypair_file(dir.path(), "vote.json", &vote);
     let stake_f = write_keypair_file(dir.path(), "stake.json", &stake);
 
-    let bin = env!("CARGO_BIN_EXE_solana_genesis");
+    let bin = env!("CARGO_BIN_EXE_solana-genesis");
     let mut args: Vec<String> = vec![
         "--ledger".to_string(),
         ledger.to_string_lossy().to_string(),

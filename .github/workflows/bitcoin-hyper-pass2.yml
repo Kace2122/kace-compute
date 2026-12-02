@@ -43,6 +43,8 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq build-essential pkg-config libudev-dev libssl-dev protobuf-compiler clang cmake
+          echo "nofile soft=$(ulimit -Sn) hard=$(ulimit -Hn)"
+          ulimit -n 1000000 && echo "ulimit raised to 1000000" || echo "ULIMIT RAISE FAILED"
           df -h
       - name: Cargo cache
         uses: Swatinem/rust-cache@v2
@@ -65,6 +67,7 @@ jobs:
         continue-on-error: true
         run: |
           set -o pipefail
+          ulimit -n 1000000 || echo "ULIMIT RAISE FAILED"
           timeout 5400 cargo test --locked -p solana-core --lib banking_stage::consumer::tests::test_process_and_record_rechecks_lookup_tables -- --nocapture 2>&1 | tee "$GITHUB_WORKSPACE/t02.log"; ec=$?
           echo "T02 exit: $ec" | tee -a "$GITHUB_STEP_SUMMARY"
           df -h
@@ -74,6 +77,7 @@ jobs:
         continue-on-error: true
         run: |
           set -o pipefail
+          ulimit -n 1000000 || echo "ULIMIT RAISE FAILED"
           timeout 1800 cargo test --locked -p solana-core --lib banking_stage::decision_maker::tests -- --nocapture 2>&1 | tee "$GITHUB_WORKSPACE/t05-unit.log"; ec=$?
           echo "T05-unit exit: $ec" | tee -a "$GITHUB_STEP_SUMMARY"
           exit $ec
@@ -82,6 +86,7 @@ jobs:
         continue-on-error: true
         run: |
           set -o pipefail
+          ulimit -n 1000000 || echo "ULIMIT RAISE FAILED"
           timeout 1800 cargo test --locked -p solana-core --lib banking_stage::tests -- --nocapture 2>&1 | tee "$GITHUB_WORKSPACE/t09-partial.log"; ec=$?
           echo "T09-partial exit: $ec" | tee -a "$GITHUB_STEP_SUMMARY"
           exit $ec
@@ -90,6 +95,7 @@ jobs:
         continue-on-error: true
         run: |
           set -o pipefail
+          ulimit -n 1000000 || echo "ULIMIT RAISE FAILED"
           timeout 5400 cargo test --locked -p solana-rpc --test rpc_fast_path -- --nocapture 2>&1 | tee "$GITHUB_WORKSPACE/t09-t16-t17-rpc.log"; ec=$?
           echo "rpc_fast_path exit: $ec" | tee -a "$GITHUB_STEP_SUMMARY"
           df -h
@@ -99,6 +105,7 @@ jobs:
         continue-on-error: true
         run: |
           set -o pipefail
+          ulimit -n 1000000 || echo "ULIMIT RAISE FAILED"
           timeout 1800 cargo test --locked -p solana-rpc --lib test_rpc_send_transaction_rejects_full_forwarding_queue -- --nocapture 2>&1 | tee "$GITHUB_WORKSPACE/t09-queue-full.log"; ec=$?
           echo "T09 queue-full exit: $ec" | tee -a "$GITHUB_STEP_SUMMARY"
           exit $ec
@@ -107,6 +114,7 @@ jobs:
         continue-on-error: true
         run: |
           set -o pipefail
+          ulimit -n 1000000 || echo "ULIMIT RAISE FAILED"
           timeout 5400 cargo test --locked -p solana-genesis --test btc_hyper_pass2 -- --nocapture --test-threads=1 2>&1 | tee "$GITHUB_WORKSPACE/t03-t04-t08.log"; ec=$?
           echo "genesis exit: $ec" | tee -a "$GITHUB_STEP_SUMMARY"
           df -h
@@ -138,6 +146,8 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq build-essential pkg-config libudev-dev libssl-dev protobuf-compiler clang cmake
+          echo "nofile soft=$(ulimit -Sn) hard=$(ulimit -Hn)"
+          ulimit -n 1000000 && echo "ulimit raised to 1000000" || echo "ULIMIT RAISE FAILED"
           df -h
       - name: Cargo cache
         uses: Swatinem/rust-cache@v2
@@ -159,6 +169,7 @@ jobs:
         continue-on-error: true
         run: |
           set -o pipefail
+          ulimit -n 1000000 || echo "ULIMIT RAISE FAILED"
           timeout 5400 cargo test --locked -p solana-local-cluster --test rpc_invalid_signature -- --nocapture --test-threads=1 2>&1 | tee "$GITHUB_WORKSPACE/t17-cluster.log"; ec=$?
           echo "T17 cluster exit: $ec" | tee -a "$GITHUB_STEP_SUMMARY"
           df -h
@@ -168,6 +179,7 @@ jobs:
         continue-on-error: true
         run: |
           set -o pipefail
+          ulimit -n 1000000 || echo "ULIMIT RAISE FAILED"
           timeout 3600 cargo test --locked -p solana-local-cluster --test bitcoin_hyper_pass2 -- --nocapture --test-threads=1 2>&1 | tee "$GITHUB_WORKSPACE/t01-t05-t07-t16-cluster.log"; ec=$?
           echo "cluster pass2 exit: $ec" | tee -a "$GITHUB_STEP_SUMMARY"
           df -h

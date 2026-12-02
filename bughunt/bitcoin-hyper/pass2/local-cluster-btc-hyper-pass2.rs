@@ -262,10 +262,19 @@ fn test_non_leader_forwarding_latency() {
     let other = other_rpc(&cluster);
     wait_slots(&leader_rpc, 5, Duration::from_secs(60));
 
-    // Label which RPC is the current leader right now.
+    // Label which RPC is the current leader right now. Validator identity
+    // comes from the validator keypair (ContactInfo has no id field here).
     let slot = leader_rpc.get_slot().unwrap();
     let leaders = leader_rpc.get_slot_leaders(slot, 4).unwrap();
-    let entry_id = cluster.entry_point_info.id;
+    let entry_rpc_addr = cluster.entry_point_info.rpc().unwrap();
+    let mut rpc_to_identity: HashMap<std::net::SocketAddr, Pubkey> = HashMap::new();
+    for v in cluster.validators.values() {
+        rpc_to_identity.insert(
+            v.info.contact_info.rpc().unwrap(),
+            v.info.keypair.pubkey(),
+        );
+    }
+    let entry_id = rpc_to_identity[&entry_rpc_addr];
     let entry_is_leader = leaders.first() == Some(&entry_id);
     println!("entry_is_leader={entry_is_leader} leaders={leaders:?} (slot {slot})");
     let (to_leader, to_non_leader) = if entry_is_leader {
